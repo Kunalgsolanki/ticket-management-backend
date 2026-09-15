@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('dotenv').config({ path: __dirname + '/.env' });
 const http = require('http');
 const express = require('express');
 const bodyParser = require('body-parser');
@@ -19,7 +19,6 @@ const io = new Server(server, {
   },
 });
 
-// Enable CORS for frontend clients
 app.use((req, res, next) => {
   res.header('Access-Control-Allow-Origin', '*');
   res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
@@ -34,7 +33,6 @@ app.use('/user', userRoutes);
 app.use('/ticket', ticketRoutes);
 app.use('/role', roleRoutes);
 
-// Register WebSocket Ticket CRUD Handlers
 registerTicketHandlers(io);
 
 const PORT = process.env.PORT || 3000;

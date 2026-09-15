@@ -1,14 +1,9 @@
 const { Resend } = require('resend');
 const nodemailer = require('nodemailer');
 
-/**
- * Sends a 6-digit OTP email using the official Resend SDK.
- * Falls back to console logging if RESEND_API_KEY is not set.
- */
 async function sendOtpEmail(toEmail, otp, userName = 'User') {
   const subject = `Your Ticketify Login Code: ${otp}`;
   const textContent = `Your Ticketify verification code is: ${otp}. This code is valid for 10 minutes. If you did not attempt to sign in, please ignore this email.`;
-
   const htmlContent = `
     <!DOCTYPE html>
     <html>
@@ -50,15 +45,38 @@ async function sendOtpEmail(toEmail, otp, userName = 'User') {
     </html>
   `;
 
-  // Always log OTP to server console (useful for debugging)
   console.log(`\n==================================================`);
   console.log(`📧 [EMAIL OTP DISPATCH]`);
   console.log(`Recipient : ${toEmail}`);
   console.log(`OTP Code  : >>> ${otp} <<<`);
-  console.log(`Expires In: 10 minutes`);
   console.log(`==================================================\n`);
 
-  // Use SMTP when configured. SMTP providers deliver to any valid recipient.
+  const from = process.env.EMAIL_FROM || 'Ticketify <onboarding@resend.dev>';
+   
+  // Try Resend SDK first (most reliable)
+  if (process.env.RESEND_API_KEY) {
+    try {
+      const resend = new Resend(process.env.RESEND_API_KEY);
+      console.log(`[Mailer] Sending OTP via Resend SDK to ${toEmail}...`);
+      const { data, error } = await resend.emails.send({
+        from,
+        to: [toEmail],
+        subject,
+        html: htmlContent,
+        text: textContent,
+      });
+      if (error) {
+        console.error(`❌ [Mailer] Resend error:`, JSON.stringify(error, null, 2));
+      } else {
+        console.log(`✅ [Mailer] Resend delivered. ID: ${data?.id}`);
+        return { success: true, provider: 'resend', id: data?.id };
+      }
+    } catch (err) {
+      console.error(`❌ [Mailer] Resend exception:`, err.message);
+    }
+  }
+
+  // Fallback to SMTP
   if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
     try {
       const transporter = nodemailer.createTransport({
@@ -69,11 +87,14 @@ async function sendOtpEmail(toEmail, otp, userName = 'User') {
           user: process.env.SMTP_USER,
           pass: process.env.SMTP_PASS,
         },
+        connectionTimeout: 15000,
+        timeout: 30000,
+        tls: {
+          rejectUnauthorized: false,
+        },
       });
 
-      const from = process.env.EMAIL_FROM || process.env.SMTP_USER;
       console.log(`[Mailer] Sending OTP via SMTP to ${toEmail}...`);
-
       const result = await transporter.sendMail({
         from,
         to: toEmail,
@@ -81,48 +102,15 @@ async function sendOtpEmail(toEmail, otp, userName = 'User') {
         html: htmlContent,
         text: textContent,
       });
-
-      console.log(`✅ [Mailer] SMTP delivered successfully. ID: ${result.messageId}`);
+      console.log(`✅ [Mailer] SMTP delivered. ID: ${result.messageId}`);
       return { success: true, provider: 'smtp', id: result.messageId };
     } catch (err) {
       console.error(`❌ [Mailer] SMTP exception:`, err.message);
     }
   }
 
-  // Use official Resend SDK if API key is configured
-  if (process.env.RESEND_API_KEY) {
-    try {
-      const resend = new Resend(process.env.RESEND_API_KEY);
-
-      const from = process.env.EMAIL_FROM || 'Ticketify <onboarding@resend.dev>';
-
-      console.log(`[Mailer] Sending OTP via Resend SDK to ${toEmail}...`);
-
-      const { data, error } = await resend.emails.send({
-        from,
-        to: [toEmail],
-        subject,
-        html: htmlContent,
-        text: textContent,
-      });
-
-      if (error) {
-        console.error(`❌ [Mailer] Resend SDK error:`, error);
-        throw new Error(error.message || 'Resend delivery failed');
-      }
-
-      console.log(`✅ [Mailer] Resend SDK delivered successfully. ID: ${data?.id}`);
-      return { success: true, provider: 'resend', id: data?.id };
-    } catch (err) {
-      console.error(`❌ [Mailer] Resend SDK exception:`, err.message);
-      // Don't throw — fall through to console simulation so login still works
-    }
-  } else {
-    console.log(`ℹ️  [Mailer] RESEND_API_KEY not set — OTP logged to console above.`);
-  }
-
-  // Fallback: simulated (OTP was already printed to console)
-  return { success: true, simulated: true };
+  console.log(`⚠️  [Mailer] All email methods failed. OTP: ${otp}`);
+  return { success: false, simulated: true, otp };
 }
 
 module.exports = { sendOtpEmail };
